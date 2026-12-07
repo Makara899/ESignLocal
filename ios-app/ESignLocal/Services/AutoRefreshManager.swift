@@ -1,0 +1,181 @@
+import Foundation
+import BackgroundTasks
+import UserNotifications
+import UIKit
+
+@MainActor
+final class AutoRefreshManager: ObservableObject {
+    static let shared = AutoRefreshManager()
+    static let bgTaskIdentifier = "com.esignlocal.autorefresh"
+
+    @Published var isRefreshing = false
+    @Published var lastBackgroundAttempt: Date?
+    @Published var loopbackReachable = false
+    @Published var pcCompanionReachable = false
+
+    func requestNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    func registerBackgroundTasks(appState: AppState) {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.bgTaskIdentifier, using: nil) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            Task { @MainActor in
+                self.scheduleNextBackgroundRefresh()
+                let work = Task {
+                    await self.refreshExpiringApps(appState: appState, forceAll: false)
+                }
+                refreshTask.expirationHandler = {
+                    work.cancel()
+                }
+                let ok = await work.value
+                refreshTask.setTaskCompleted(success: ok)
+            }
+        }
+    }
+
+    func scheduleNextBackgroundRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: Self.bgTaskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    func scheduleExpiryNotifications(for apps: [SignedAppRecord]) {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+
+        for app in apps where app.autoRefreshEnabled && !app.isExpired {
+            let offsets: [(hours: Double, label: String)] = [
+                (48, "expires in 48 hours"),
+                (24, "expires in 24 hours"),
+                (6, "expires in 6 hours — open ESignLocal to refresh")
+            ]
+            for item in offsets {
+                let fireDate = app.expiresAt.addingTimeInterval(-item.hours * 3600)
+                guard fireDate > Date() else { continue }
+                let content = UNMutableNotificationContent()
+                content.title = "Auto-Refresh Reminder: \(app.appName)"
+                content.body = "\(app.appName) \(item.label)."
+                content.sound = .default
+
+                let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
+                let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+                let id = "expiry-\(app.id.uuidString)-\(Int(item.hours))"
+                center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            }
+        }
+    }
+
+    func probeTransports(appState: AppState) async {
+        loopbackReachable = await DevicePairingInstaller.shared.checkLoopbackLockdowndAvailable()
+        pcCompanionReachable = await DevicePairingInstaller.shared.pingPCCompanion(companionBaseURL: appState.pcCompanionURL)
+    }
+
+    @discardableResult
+    func refreshExpiringApps(appState: AppState, forceAll: Bool) async -> Bool {
+        guard !isRefreshing else { return false }
+        isRefreshing = true
+        defer {
+            isRefreshing = false
+            lastBackgroundAttempt = Date()
+        }
+
+        await probeTransports(appState: appState)
+        let thresholdSeconds = TimeInterval(appState.autoRefreshThresholdHours * 3600)
+
+        let targets = appState.signedApps.filter { app in
+            guard app.autoRefreshEnabled else { return false }
+            return forceAll || app.timeRemaining <= thresholdSeconds
+        }
+
+        if targets.isEmpty {
+            appState.log("Auto-refresh check: all apps still have sufficient validity remaining.", level: .info)
+            return true
+        }
+
+        var allSucceeded = true
+        for target in targets {
+            let ok = await refreshSingleApp(target, appState: appState)
+            if !ok { allSucceeded = false }
+        }
+
+        scheduleExpiryNotifications(for: appState.signedApps)
+        return allSucceeded
+    }
+
+    func refreshSingleApp(_ record: SignedAppRecord, appState: AppState) async -> Bool {
+        appState.log("Refreshing \(record.appName) (\(record.bundleID))...", level: .info)
+
+        // 1. Re-sign if source IPA & certificate are present
+        var updatedRecord = record
+        if let sourceIPA = appState.ipaLibrary.first(where: { $0.fileName == record.sourceIPAName || $0.bundleID == record.bundleID }),
+           let cert = appState.certificates.first(where: { $0.id == record.certificateID && !$0.isExpired }) ?? appState.activeCertificate() {
+            do {
+                var opts = SigningOptions()
+                opts.customAppName = record.appName
+                opts.customBundleID = record.bundleID
+                opts.customVersion = record.version
+                opts.autoRefreshEnabled = record.autoRefreshEnabled
+
+                let resigned = try await IPAArchiveService.shared.signIPA(
+                    item: sourceIPA,
+                    certificate: cert,
+                    signingMethod: record.signingMethod,
+                    options: opts
+                ) { msg in
+                    Task { @MainActor in appState.log(msg, level: .info) }
+                }
+                updatedRecord.signedIPAPath = resigned.signedIPAPath
+                updatedRecord.signedIPAName = resigned.signedIPAName
+                updatedRecord.signedAt = Date()
+            } catch {
+                appState.log("Re-sign skipped/failed for \(record.appName): \(error.localizedDescription)", level: .warning)
+            }
+        }
+
+        // 2. Push/Install via selected refresh transport
+        do {
+            switch appState.refreshMode {
+            case .pcCompanionWiFi:
+                let msg = try await DevicePairingInstaller.shared.installViaPCCompanion(
+                    record: updatedRecord,
+                    companionBaseURL: appState.pcCompanionURL
+                )
+                updatedRecord.lastRefreshedAt = Date()
+                updatedRecord.expiresAt = Date().addingTimeInterval(7 * 86400)
+                updatedRecord.lastRefreshStatus = msg
+                updateRecord(updatedRecord, in: appState)
+                appState.log("Refreshed \(record.appName) via PC Companion Wi-Fi.", level: .success)
+                return true
+
+            case .onDeviceLoopback:
+                try await DevicePairingInstaller.shared.verifyLoopbackReady(pairingStatus: appState.pairingStatus)
+                if let cert = appState.activeCertificate(), !cert.isExpired, updatedRecord.signingMethod == .certificate {
+                    let itmsURL = try OTAInstallerService.shared.startInstall(record: updatedRecord)
+                    await MainActor.run { UIApplication.shared.open(itmsURL) }
+                }
+                updatedRecord.lastRefreshedAt = Date()
+                updatedRecord.expiresAt = Date().addingTimeInterval(7 * 86400)
+                updatedRecord.lastRefreshStatus = "Loopback verified & refresh queued"
+                updateRecord(updatedRecord, in: appState)
+                appState.log("Refreshed \(record.appName) (loopback ready).", level: .success)
+                return true
+            }
+        } catch {
+            updatedRecord.lastRefreshStatus = "Pending: \(error.localizedDescription)"
+            updateRecord(updatedRecord, in: appState)
+            appState.log("Refresh failed for \(record.appName): \(error.localizedDescription)", level: .error)
+            return false
+        }
+    }
+
+    private func updateRecord(_ updated: SignedAppRecord, in appState: AppState) {
+        if let idx = appState.signedApps.firstIndex(where: { $0.id == updated.id }) {
+            appState.signedApps[idx] = updated
+            appState.saveAll()
+        }
+    }
+}

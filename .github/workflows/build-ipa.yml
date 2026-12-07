@@ -1,0 +1,59 @@
+name: Build ESignLocal IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  test-pc-companion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Run PC Companion unit tests
+        run: python -m unittest discover -s pc-companion/tests -v
+
+  build-ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-app
+        run: xcodegen generate
+
+      - name: Build ESignLocal.app (iOS arm64)
+        working-directory: ios-app
+        run: |
+          xcodebuild \
+            -project ESignLocal.xcodeproj \
+            -scheme ESignLocal \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package unsigned IPA
+        working-directory: ios-app
+        run: |
+          mkdir -p ipa_stage/Payload
+          cp -R build/Build/Products/Release-iphoneos/ESignLocal.app ipa_stage/Payload/
+          cd ipa_stage
+          zip -qry ../ESignLocal-unsigned.ipa Payload
+
+      - name: Upload ESignLocal-unsigned.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ESignLocal-unsigned-ipa
+          path: ios-app/ESignLocal-unsigned.ipa
+          retention-days: 30

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.ipa
+*.mobiledevicepairing
+*.p12
+*.mobileprovision
+ios-app/build/
+ios-app/*.xcodeproj/
+.DS_Store
