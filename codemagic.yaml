@@ -1,0 +1,38 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build ESignLocal Unsigned IPA
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Run PC Companion unit tests
+        script: |
+          python3 -m unittest discover -s pc-companion/tests -v
+      - name: Install XcodeGen and generate Xcode project
+        script: |
+          brew install xcodegen
+          cd ios-app
+          xcodegen generate
+      - name: Build ESignLocal.app (iOS arm64)
+        script: |
+          cd ios-app
+          xcodebuild \
+            -project ESignLocal.xcodeproj \
+            -scheme ESignLocal \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+      - name: Package unsigned IPA
+        script: |
+          mkdir -p ios-app/ipa_stage/Payload
+          cp -R ios-app/build/Build/Products/Release-iphoneos/ESignLocal.app ios-app/ipa_stage/Payload/
+          cd ios-app/ipa_stage
+          zip -qry ../ESignLocal-unsigned.ipa Payload
+    artifacts:
+      - ios-app/ESignLocal-unsigned.ipa

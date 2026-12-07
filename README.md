@@ -18,10 +18,15 @@
 
 ---
 
-## Step 1: Build `ESignLocal.ipa` (From Windows via GitHub Actions)
-1. Push this repository to GitHub (`main` branch).
-2. Open the **Actions** tab → **Build ESignLocal IPA** → download the **`ESignLocal-unsigned-ipa`** artifact (`ESignLocal-unsigned.ipa`).
-   *(If you have a Mac with Xcode, run `cd ios-app && xcodegen generate` and build `ESignLocal.xcodeproj` directly.)*
+## Step 1: Build `ESignLocal.ipa` (From Windows — No Mac Needed)
+- **Option 1 (Codemagic — Recommended)**:
+  1. Sign in to [codemagic.io](https://codemagic.io) with your GitHub account.
+  2. Add this repository (`ESignLocal`), select **codemagic.yaml**, and click **Start new build**.
+  3. Download **`ESignLocal-unsigned.ipa`** from the **Artifacts** panel once finished.
+- **Option 2 (GitHub Actions)**:
+  1. Open the **Actions** tab → **Build ESignLocal IPA** → download **`ESignLocal-unsigned-ipa`**.
+- **Option 3 (Local Mac with Xcode)**:
+  Run `cd ios-app && xcodegen generate` and build `ESignLocal.xcodeproj`.
 
 ## Step 2: Install `ESignLocal` onto Your iPhone from Windows
 - Use **Sideloadly** (with your Free Apple ID to sign & install `ESignLocal-unsigned.ipa` onto your iPhone), **or** sign with your `.p12` and install via `pc-companion`:
