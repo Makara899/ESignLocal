@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from pathlib import Path
+import stat
 import sys
 
 
@@ -31,7 +32,12 @@ def main() -> None:
                     continue
                 seen.add(line)
             deduplicated.append(line)
-        header.write_text("".join(deduplicated), encoding="utf-8")
+        original_mode = stat.S_IMODE(header.stat().st_mode)
+        try:
+            header.chmod(original_mode | stat.S_IWUSR)
+            header.write_text("".join(deduplicated), encoding="utf-8")
+        finally:
+            header.chmod(original_mode)
         print(f"Checked {header}")
 
 
