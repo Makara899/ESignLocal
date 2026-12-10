@@ -14,6 +14,18 @@ workflows:
           brew install xcodegen
           cd ios-app
           xcodegen generate
+      - name: Resolve Swift package dependencies
+        script: |
+          cd ios-app
+          xcodebuild \
+            -resolvePackageDependencies \
+            -project ESignLocal.xcodeproj \
+            -scheme ESignLocal \
+            -derivedDataPath build
+      - name: Remove duplicate Minimuxer bridge declarations
+        script: |
+          cd ios-app
+          python3 scripts/dedupe_minimuxer_header.py build/SourcePackages/checkouts/MinimuxerPackage
       - name: Build ESignLocal.app (iOS arm64)
         script: |
           cd ios-app
@@ -27,7 +39,6 @@ workflows:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
             clean build
       - name: Package unsigned IPA
         script: |
