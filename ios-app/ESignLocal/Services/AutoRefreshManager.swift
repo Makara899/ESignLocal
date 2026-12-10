@@ -109,30 +109,34 @@ final class AutoRefreshManager: ObservableObject {
     func refreshSingleApp(_ record: SignedAppRecord, appState: AppState) async -> Bool {
         appState.log("Refreshing \(record.appName) (\(record.bundleID))...", level: .info)
 
-        // 1. Re-sign if source IPA & certificate are present
+        // 1. Re-sign if source IPA is present
         var updatedRecord = record
-        if let sourceIPA = appState.ipaLibrary.first(where: { $0.fileName == record.sourceIPAName || $0.bundleID == record.bundleID }),
-           let cert = appState.certificates.first(where: { $0.id == record.certificateID && !$0.isExpired }) ?? appState.activeCertificate() {
-            do {
-                var opts = SigningOptions()
-                opts.customAppName = record.appName
-                opts.customBundleID = record.bundleID
-                opts.customVersion = record.version
-                opts.autoRefreshEnabled = record.autoRefreshEnabled
+        if let sourceIPA = appState.ipaLibrary.first(where: { $0.fileName == record.sourceIPAName || $0.bundleID == record.bundleID }) {
+            let cert = appState.certificates.first(where: { $0.id == record.certificateID && !$0.isExpired }) ?? appState.activeCertificate()
+            if record.signingMethod == .freeAppleID || cert != nil {
+                do {
+                    var opts = SigningOptions()
+                    opts.customAppName = record.appName
+                    opts.customBundleID = record.bundleID
+                    opts.customVersion = record.version
+                    opts.autoRefreshEnabled = record.autoRefreshEnabled
 
-                let resigned = try await IPAArchiveService.shared.signIPA(
-                    item: sourceIPA,
-                    certificate: cert,
-                    signingMethod: record.signingMethod,
-                    options: opts
-                ) { msg in
-                    Task { @MainActor in appState.log(msg, level: .info) }
+                    let resigned = try await IPAArchiveService.shared.signIPA(
+                        item: sourceIPA,
+                        certificate: cert,
+                        signingMethod: record.signingMethod,
+                        pairingStatus: appState.pairingStatus,
+                        options: opts
+                    ) { msg in
+                        Task { @MainActor in appState.log(msg, level: .info) }
+                    }
+                    updatedRecord.signedIPAPath = resigned.signedIPAPath
+                    updatedRecord.signedIPAName = resigned.signedIPAName
+                    updatedRecord.signedAt = Date()
+                    updatedRecord.expiresAt = resigned.expiresAt
+                } catch {
+                    appState.log("Re-sign skipped/failed for \(record.appName): \(error.localizedDescription)", level: .warning)
                 }
-                updatedRecord.signedIPAPath = resigned.signedIPAPath
-                updatedRecord.signedIPAName = resigned.signedIPAName
-                updatedRecord.signedAt = Date()
-            } catch {
-                appState.log("Re-sign skipped/failed for \(record.appName): \(error.localizedDescription)", level: .warning)
             }
         }
 
@@ -152,16 +156,19 @@ final class AutoRefreshManager: ObservableObject {
                 return true
 
             case .onDeviceLoopback:
-                try await DevicePairingInstaller.shared.verifyLoopbackReady(pairingStatus: appState.pairingStatus)
-                if let cert = appState.activeCertificate(), !cert.isExpired, updatedRecord.signingMethod == .certificate {
-                    let itmsURL = try OTAInstallerService.shared.startInstall(record: updatedRecord)
-                    await MainActor.run { UIApplication.shared.open(itmsURL) }
-                }
+                let ipaURL = URL(fileURLWithPath: updatedRecord.signedIPAPath)
+                try await DevicePairingInstaller.shared.installViaMinimuxer(
+                    ipaURL: ipaURL,
+                    bundleID: updatedRecord.bundleID,
+                    pairingStatus: appState.pairingStatus
+                )
                 updatedRecord.lastRefreshedAt = Date()
-                updatedRecord.expiresAt = Date().addingTimeInterval(7 * 86400)
-                updatedRecord.lastRefreshStatus = "Loopback verified & refresh queued"
+                if updatedRecord.expiresAt <= Date() {
+                    updatedRecord.expiresAt = Date().addingTimeInterval(7 * 86400)
+                }
+                updatedRecord.lastRefreshStatus = "Installed & refreshed on-device via Minimuxer"
                 updateRecord(updatedRecord, in: appState)
-                appState.log("Refreshed \(record.appName) (loopback ready).", level: .success)
+                appState.log("Refreshed \(record.appName) directly on iPhone via Minimuxer.", level: .success)
                 return true
             }
         } catch {

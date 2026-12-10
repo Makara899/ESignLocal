@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var appleAuth = AppleIDAuthService.shared
 
     var body: some View {
         NavigationStack {
@@ -11,7 +12,12 @@ struct SettingsView: View {
                     TextField("PC Companion LAN URL", text: $appState.pcCompanionURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField("Anisette Server URL (optional)", text: $appState.anisetteServerURL)
+                    Picker("Anisette Preset", selection: $appleAuth.anisetteServerURL) {
+                        ForEach(AppleIDAuthService.presetAnisetteServers, id: \.url) { item in
+                            Text(item.name).tag(item.url)
+                        }
+                    }
+                    TextField("Anisette Server URL", text: $appleAuth.anisetteServerURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }

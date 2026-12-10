@@ -74,8 +74,9 @@ final class IPAArchiveService {
 
     func signIPA(
         item: IPAItem,
-        certificate: SigningCertificate,
+        certificate: SigningCertificate?,
         signingMethod: SigningMethod,
+        pairingStatus: PairingStatus,
         options: SigningOptions,
         logger: @escaping (String) -> Void
     ) async throws -> SignedAppRecord {
@@ -148,7 +149,7 @@ final class IPAArchiveService {
                 if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
                 try fm.copyItem(at: dylibURL, to: target)
                 logger("Injecting dylib \(dylibURL.lastPathComponent)...")
-                try MachOParser.injectDylib(
+                try LocalMachOInjector.injectDylib(
                     at: "@executable_path/Frameworks/\(dylibURL.lastPathComponent)",
                     into: mainExecURL
                 )
@@ -156,12 +157,34 @@ final class IPAArchiveService {
         }
 
         // Sign bundle
-        try CodeSignerService.shared.signAppBundle(
-            at: appURL,
-            certificate: certificate,
-            bundleID: finalBundleID,
-            logger: logger
-        )
+        var computedExpiry = Date().addingTimeInterval(7 * 86400)
+        switch signingMethod {
+        case .freeAppleID:
+            let udid: String
+            if let savedUDID = pairingStatus.deviceUDID, !savedUDID.isEmpty {
+                udid = savedUDID
+            } else {
+                udid = try await DevicePairingInstaller.shared.fetchDeviceUDID(pairingStatus: pairingStatus)
+            }
+            computedExpiry = try await AppleIDAuthService.shared.signBundleWithFreeAppleID(
+                appURL: appURL,
+                bundleID: finalBundleID,
+                appName: finalAppName,
+                udid: udid,
+                logger: logger
+            )
+        case .certificate:
+            guard let certificate else {
+                throw NSError(domain: "ESignLocal", code: 400, userInfo: [NSLocalizedDescriptionKey: "Please select a .p12 certificate."])
+            }
+            try CodeSignerService.shared.signAppBundle(
+                at: appURL,
+                certificate: certificate,
+                bundleID: finalBundleID,
+                logger: logger
+            )
+            computedExpiry = certificate.expiresAt
+        }
 
         // Repackage IPA
         let safeName = finalAppName.replacingOccurrences(of: "/", with: "_")
@@ -173,12 +196,6 @@ final class IPAArchiveService {
         logger("Signed IPA saved: \(signedIPAURL.lastPathComponent)")
 
         let now = Date()
-        let expiresAt: Date
-        if signingMethod == .freeAppleID {
-            expiresAt = now.addingTimeInterval(7 * 86400)
-        } else {
-            expiresAt = certificate.expiresAt
-        }
 
         return SignedAppRecord(
             id: UUID(),
@@ -189,9 +206,9 @@ final class IPAArchiveService {
             signedIPAPath: signedIPAURL.path,
             sourceIPAName: item.fileName,
             signingMethod: signingMethod,
-            certificateID: certificate.id,
+            certificateID: certificate?.id,
             signedAt: now,
-            expiresAt: expiresAt,
+            expiresAt: computedExpiry,
             lastRefreshedAt: now,
             autoRefreshEnabled: options.autoRefreshEnabled,
             lastRefreshStatus: "Signed & Ready"

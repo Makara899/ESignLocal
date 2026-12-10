@@ -375,7 +375,7 @@ final class CodeSignerService {
         identity: IdentityBundle,
         teamID: String
     ) throws {
-        try MachOParser.replaceCodeSignature(in: url) { unsignedSliceData, slice in
+        try LocalMachOInjector.replaceCodeSignature(in: url) { unsignedSliceData, slice in
             let codeLimit = UInt32(slice.codeSigDataOffset > 0 ? slice.codeSigDataOffset : UInt32(unsignedSliceData.count))
             let hashedRegion = unsignedSliceData.prefix(Int(codeLimit))
 

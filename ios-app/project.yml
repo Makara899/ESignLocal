@@ -4,6 +4,16 @@ options:
   deploymentTarget:
     iOS: "16.0"
   xcodeVersion: "15.0"
+packages:
+  AltSign:
+    url: https://github.com/SideStore/AltSign.git
+    branch: develop
+  MinimuxerPackage:
+    url: https://github.com/SideStore/MinimuxerPackage.git
+    branch: main
+  RemoteAnisette:
+    url: https://github.com/SideStore/RemoteAnisette.git
+    branch: main
 settings:
   base:
     SWIFT_VERSION: "5.9"
@@ -30,6 +40,12 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
     dependencies:
+      - package: AltSign
+        product: AltSign-Static
+      - package: MinimuxerPackage
+        product: Minimuxer
+      - package: RemoteAnisette
+        product: RemoteAnisette
       - sdk: Security.framework
       - sdk: Network.framework
       - sdk: BackgroundTasks.framework

@@ -32,7 +32,7 @@ struct MachOSlice {
     let dylibs: [String]
 }
 
-final class MachOParser {
+final class LocalMachOInjector {
     static let mhMagic64: UInt32 = 0xFEEDFACF
     static let fatMagic: UInt32 = 0xCAFEBABE
     static let fatCigam: UInt32 = 0xBEBAFECA

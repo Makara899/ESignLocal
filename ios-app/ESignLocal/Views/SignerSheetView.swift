@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct SignerSheetView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var appleAuth = AppleIDAuthService.shared
     @Environment(\.dismiss) private var dismiss
 
     let item: IPAItem
@@ -34,8 +35,18 @@ struct SignerSheetView: View {
                         }
                     }
 
-                    if appState.certificates.isEmpty {
-                        Text("No .p12 + .mobileprovision certificate imported yet. Add one in the Certificates tab.")
+                    if signingMethod == .freeAppleID {
+                        if let acct = appleAuth.storedAccount {
+                            Label("Using Apple ID: \(acct.appleID)", systemImage: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        } else {
+                            Text("Not signed in with Apple ID yet. Go to the Certificates & ID tab and sign in first.")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    } else if appState.certificates.isEmpty {
+                        Text("No .p12 + .mobileprovision certificate imported yet. Add one in the Certificates & ID tab.")
                             .font(.caption)
                             .foregroundStyle(.orange)
                     } else {
@@ -99,7 +110,7 @@ struct SignerSheetView: View {
                     Button(isSigning ? "Signing..." : "Sign Now") {
                         Task { await runSign() }
                     }
-                    .disabled(isSigning || appState.certificates.isEmpty)
+                    .disabled(isSigning || !canSign)
                 }
             }
             .onAppear {
@@ -131,10 +142,24 @@ struct SignerSheetView: View {
         }
     }
 
+    private var canSign: Bool {
+        if signingMethod == .freeAppleID {
+            return appleAuth.storedAccount != nil
+        }
+        return !appState.certificates.isEmpty
+    }
+
     private func runSign() async {
-        guard let certID = selectedCertID,
-              let cert = appState.certificates.first(where: { $0.id == certID }) else {
-            errorMessage = "Please import and select a signing certificate first."
+        var cert: SigningCertificate?
+        if signingMethod == .certificate {
+            guard let certID = selectedCertID,
+                  let found = appState.certificates.first(where: { $0.id == certID }) else {
+                errorMessage = "Please import and select a .p12 signing certificate first."
+                return
+            }
+            cert = found
+        } else if appleAuth.storedAccount == nil {
+            errorMessage = "Please sign in with your Apple ID in Certificates & ID first."
             return
         }
 
@@ -148,6 +173,7 @@ struct SignerSheetView: View {
                 item: item,
                 certificate: cert,
                 signingMethod: signingMethod,
+                pairingStatus: appState.pairingStatus,
                 options: options
             ) { msg in
                 Task { @MainActor in

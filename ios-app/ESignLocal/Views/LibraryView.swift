@@ -8,6 +8,8 @@ struct LibraryView: View {
     @State private var showURLDownloadAlert = false
     @State private var ipaDownloadURL = ""
     @State private var isDownloading = false
+    @State private var isInstalling = false
+    @State private var installStatusMessage: String?
     @State private var shareURL: URL?
 
     var body: some View {
@@ -154,7 +156,19 @@ struct LibraryView: View {
                     ProgressView("Downloading IPA...")
                         .padding()
                         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
+                } else if isInstalling {
+                    ProgressView("Installing onto iPhone...")
+                        .padding()
+                        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
                 }
+            }
+            .alert("Install Status", isPresented: Binding(
+                get: { installStatusMessage != nil },
+                set: { if !$0 { installStatusMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { installStatusMessage = nil }
+            } message: {
+                Text(installStatusMessage ?? "")
             }
         }
     }
@@ -173,6 +187,9 @@ struct LibraryView: View {
     }
 
     private func installSignedApp(_ record: SignedAppRecord) async {
+        isInstalling = true
+        defer { isInstalling = false }
+
         if appState.refreshMode == .pcCompanionWiFi {
             do {
                 let msg = try await DevicePairingInstaller.shared.installViaPCCompanion(
@@ -180,18 +197,25 @@ struct LibraryView: View {
                     companionBaseURL: appState.pcCompanionURL
                 )
                 appState.log("PC Companion install: \(msg)", level: .success)
+                installStatusMessage = "Installed \(record.appName) via PC Companion Wi-Fi."
             } catch {
                 appState.log("PC Companion install failed: \(error.localizedDescription)", level: .error)
+                installStatusMessage = "Install failed: \(error.localizedDescription)"
             }
             return
         }
 
         do {
-            let url = try OTAInstallerService.shared.startInstall(record: record)
-            await MainActor.run { UIApplication.shared.open(url) }
-            appState.log("Triggered OTA itms-services install for \(record.appName).", level: .info)
+            try await DevicePairingInstaller.shared.installViaMinimuxer(
+                ipaURL: URL(fileURLWithPath: record.signedIPAPath),
+                bundleID: record.bundleID,
+                pairingStatus: appState.pairingStatus
+            )
+            appState.log("Installed \(record.appName) directly onto iPhone via Minimuxer.", level: .success)
+            installStatusMessage = "\(record.appName) has been installed on your iPhone!"
         } catch {
-            appState.log("Install failed: \(error.localizedDescription)", level: .error)
+            appState.log("On-device install failed: \(error.localizedDescription)", level: .error)
+            installStatusMessage = "Install failed: \(error.localizedDescription)"
         }
     }
 }

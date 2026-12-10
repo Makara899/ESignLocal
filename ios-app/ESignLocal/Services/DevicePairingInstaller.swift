@@ -1,18 +1,22 @@
 import Foundation
 import Network
+import Minimuxer
 
 enum InstallTransportError: LocalizedError {
     case missingPairingFile
     case loopbackVPNInactive
+    case minimuxerError(String)
     case pcCompanionUnreachable(String)
     case serverRejected(String)
 
     var errorDescription: String? {
         switch self {
         case .missingPairingFile:
-            return "No .mobiledevicepairing file imported. Generate one using PC Companion (`python companion.py pair`) and import it in Refresh & Auto."
+            return "No .mobiledevicepairing file imported. Generate one using PC Companion (`python companion.py pair`) and import it in Auto-Refresh."
         case .loopbackVPNInactive:
-            return "Loopback VPN (StosVPN / WireGuard loopback) is not active on 127.0.0.1:62078. Turn on your loopback VPN or switch to PC Companion Wi-Fi mode."
+            return "Loopback VPN (StosVPN) is not active on 127.0.0.1:62078. Open StosVPN and turn it ON, then retry."
+        case .minimuxerError(let msg):
+            return "On-device installer error: \(msg)"
         case .pcCompanionUnreachable(let url):
             return "Could not reach PC Companion at \(url). Ensure your iPhone and PC are on the same Wi-Fi and `companion.py daemon` is running."
         case .serverRejected(let msg):
@@ -23,6 +27,14 @@ enum InstallTransportError: LocalizedError {
 
 final class DevicePairingInstaller {
     static let shared = DevicePairingInstaller()
+
+    private var pairingFileURL: URL {
+        StorageManager.shared.pairingDirectory.appendingPathComponent("device.mobiledevicepairing")
+    }
+
+    private var minimuxerLogPath: String {
+        StorageManager.shared.metadataDirectory.appendingPathComponent("minimuxer.log").path
+    }
 
     func checkLoopbackLockdowndAvailable() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -55,18 +67,60 @@ final class DevicePairingInstaller {
         }
     }
 
-    func verifyLoopbackReady(pairingStatus: PairingStatus) async throws {
-        guard pairingStatus.hasPairingFile else {
+    func ensureMinimuxerStarted(pairingStatus: PairingStatus) async throws {
+        guard pairingStatus.hasPairingFile, FileManager.default.fileExists(atPath: pairingFileURL.path) else {
             throw InstallTransportError.missingPairingFile
         }
+
         let reachable = await checkLoopbackLockdowndAvailable()
-        if !reachable {
+        guard reachable else {
             throw InstallTransportError.loopbackVPNInactive
+        }
+
+        let pairingContent = try String(contentsOf: pairingFileURL, encoding: .utf8)
+        if !Minimuxer.ready() {
+            do {
+                try Minimuxer.start(pairingContent, minimuxerLogPath)
+            } catch let mmErr as MinimuxerError {
+                throw InstallTransportError.minimuxerError(Minimuxer.describe_error(mmErr).toString())
+            }
         }
     }
 
+    func fetchDeviceUDID(pairingStatus: PairingStatus) async throws -> String {
+        try await ensureMinimuxerStarted(pairingStatus: pairingStatus)
+        if let udid = Minimuxer.fetch_udid()?.toString(), !udid.isEmpty {
+            return udid
+        }
+        if let saved = pairingStatus.deviceUDID, !saved.isEmpty {
+            return saved
+        }
+        throw InstallTransportError.minimuxerError("Could not fetch device UDID from lockdownd. Verify StosVPN is ON.")
+    }
+
+    func installViaMinimuxer(ipaURL: URL, bundleID: String, pairingStatus: PairingStatus) async throws {
+        try await ensureMinimuxerStarted(pairingStatus: pairingStatus)
+        let ipaData = try Data(contentsOf: ipaURL)
+
+        try await Task.detached(priority: .userInitiated) {
+            do {
+                try ipaData.withUnsafeBytes { rawPtr in
+                    let buffer = rawPtr.bindMemory(to: UInt8.self)
+                    try Minimuxer.yeet_app_afc(bundleID, buffer)
+                }
+                try Minimuxer.install_ipa(bundleID)
+            } catch let mmErr as MinimuxerError {
+                throw InstallTransportError.minimuxerError(Minimuxer.describe_error(mmErr).toString())
+            }
+        }.value
+    }
+
+    func verifyLoopbackReady(pairingStatus: PairingStatus) async throws {
+        try await ensureMinimuxerStarted(pairingStatus: pairingStatus)
+    }
+
     func installViaPCCompanion(record: SignedAppRecord, companionBaseURL: String) async throws -> String {
-        let trimmed = companionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmed = companionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(trimmed)/api/install") else {
             throw InstallTransportError.pcCompanionUnreachable(companionBaseURL)
         }
@@ -103,7 +157,7 @@ final class DevicePairingInstaller {
     }
 
     func pingPCCompanion(companionBaseURL: String) async -> Bool {
-        let trimmed = companionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmed = companionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(trimmed)/api/health") else { return false }
         var req = URLRequest(url: url)
         req.timeoutInterval = 2.5
