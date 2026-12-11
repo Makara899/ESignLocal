@@ -120,7 +120,7 @@ final class DevicePairingInstaller {
     }
 
     func installViaPCCompanion(record: SignedAppRecord, companionBaseURL: String) async throws -> String {
-        let trimmed = companionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmed = companionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(trimmed)/api/install") else {
             throw InstallTransportError.pcCompanionUnreachable(companionBaseURL)
         }
@@ -157,7 +157,7 @@ final class DevicePairingInstaller {
     }
 
     func pingPCCompanion(companionBaseURL: String) async -> Bool {
-        let trimmed = companionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmed = companionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(trimmed)/api/health") else { return false }
         var req = URLRequest(url: url)
         req.timeoutInterval = 2.5
