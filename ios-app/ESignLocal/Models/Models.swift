@@ -82,6 +82,7 @@ struct SignedAppRecord: Identifiable, Codable, Hashable {
     var lastRefreshedAt: Date?
     var autoRefreshEnabled: Bool
     var lastRefreshStatus: String
+    var signingOptions: SigningOptions?
 
     var isExpired: Bool {
         expiresAt <= Date()

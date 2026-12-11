@@ -109,38 +109,58 @@ final class AutoRefreshManager: ObservableObject {
     func refreshSingleApp(_ record: SignedAppRecord, appState: AppState) async -> Bool {
         appState.log("Refreshing \(record.appName) (\(record.bundleID))...", level: .info)
 
-        // 1. Re-sign if source IPA is present
         var updatedRecord = record
-        if let sourceIPA = appState.ipaLibrary.first(where: { $0.fileName == record.sourceIPAName || $0.bundleID == record.bundleID }) {
-            let cert = appState.certificates.first(where: { $0.id == record.certificateID && !$0.isExpired }) ?? appState.activeCertificate()
-            if record.signingMethod == .freeAppleID || cert != nil {
-                do {
-                    var opts = SigningOptions()
-                    opts.customAppName = record.appName
-                    opts.customBundleID = record.bundleID
-                    opts.customVersion = record.version
-                    opts.autoRefreshEnabled = record.autoRefreshEnabled
-
-                    let resigned = try await IPAArchiveService.shared.signIPA(
-                        item: sourceIPA,
-                        certificate: cert,
-                        signingMethod: record.signingMethod,
-                        pairingStatus: appState.pairingStatus,
-                        options: opts
-                    ) { msg in
-                        Task { @MainActor in appState.log(msg, level: .info) }
-                    }
-                    updatedRecord.signedIPAPath = resigned.signedIPAPath
-                    updatedRecord.signedIPAName = resigned.signedIPAName
-                    updatedRecord.signedAt = Date()
-                    updatedRecord.expiresAt = resigned.expiresAt
-                } catch {
-                    appState.log("Re-sign skipped/failed for \(record.appName): \(error.localizedDescription)", level: .warning)
-                }
-            }
+        guard let sourceIPA = appState.ipaLibrary.first(where: { $0.fileName == record.sourceIPAName || $0.bundleID == record.bundleID }) else {
+            return failRefresh(
+                updatedRecord,
+                reason: "The original IPA is missing; import it again before refreshing.",
+                appState: appState
+            )
         }
 
-        // 2. Push/Install via selected refresh transport
+        let certificate: SigningCertificate?
+        switch record.signingMethod {
+        case .freeAppleID:
+            certificate = nil
+        case .certificate:
+            guard let availableCertificate = appState.certificates.first(where: {
+                $0.id == record.certificateID && !$0.isExpired
+            }) ?? appState.certificates.first(where: { !$0.isExpired }) else {
+                return failRefresh(
+                    updatedRecord,
+                    reason: "No unexpired signing certificate is available.",
+                    appState: appState
+                )
+            }
+            certificate = availableCertificate
+        }
+
+        var options = record.signingOptions ?? SigningOptions()
+        options.customAppName = record.appName
+        options.customBundleID = record.bundleID
+        options.customVersion = record.version
+        options.autoRefreshEnabled = record.autoRefreshEnabled
+
+        do {
+            let resigned = try await IPAArchiveService.shared.signIPA(
+                item: sourceIPA,
+                certificate: certificate,
+                signingMethod: record.signingMethod,
+                pairingStatus: appState.pairingStatus,
+                options: options
+            ) { msg in
+                Task { @MainActor in appState.log(msg, level: .info) }
+            }
+            updatedRecord.signedIPAPath = resigned.signedIPAPath
+            updatedRecord.signedIPAName = resigned.signedIPAName
+            updatedRecord.signedAt = Date()
+            updatedRecord.expiresAt = resigned.expiresAt
+            updatedRecord.certificateID = resigned.certificateID
+            updatedRecord.signingOptions = options
+        } catch {
+            return failRefresh(updatedRecord, reason: error.localizedDescription, appState: appState)
+        }
+
         do {
             switch appState.refreshMode {
             case .pcCompanionWiFi:
@@ -149,7 +169,6 @@ final class AutoRefreshManager: ObservableObject {
                     companionBaseURL: appState.pcCompanionURL
                 )
                 updatedRecord.lastRefreshedAt = Date()
-                updatedRecord.expiresAt = Date().addingTimeInterval(7 * 86400)
                 updatedRecord.lastRefreshStatus = msg
                 updateRecord(updatedRecord, in: appState)
                 appState.log("Refreshed \(record.appName) via PC Companion Wi-Fi.", level: .success)
@@ -163,9 +182,6 @@ final class AutoRefreshManager: ObservableObject {
                     pairingStatus: appState.pairingStatus
                 )
                 updatedRecord.lastRefreshedAt = Date()
-                if updatedRecord.expiresAt <= Date() {
-                    updatedRecord.expiresAt = Date().addingTimeInterval(7 * 86400)
-                }
                 updatedRecord.lastRefreshStatus = "Installed & refreshed on-device via Minimuxer"
                 updateRecord(updatedRecord, in: appState)
                 appState.log("Refreshed \(record.appName) directly on iPhone via Minimuxer.", level: .success)
@@ -184,5 +200,13 @@ final class AutoRefreshManager: ObservableObject {
             appState.signedApps[idx] = updated
             appState.saveAll()
         }
+    }
+
+    private func failRefresh(_ record: SignedAppRecord, reason: String, appState: AppState) -> Bool {
+        var failedRecord = record
+        failedRecord.lastRefreshStatus = "Refresh failed: \(reason)"
+        updateRecord(failedRecord, in: appState)
+        appState.log("Refresh failed for \(record.appName): \(reason)", level: .error)
+        return false
     }
 }

@@ -9,6 +9,7 @@ enum AppleAuthError: LocalizedError {
     case missingTeam
     case missingDeviceUDID
     case signingFailed(String)
+    case requestFailed(stage: String, reason: String)
 
     var errorDescription: String? {
         switch self {
@@ -22,6 +23,8 @@ enum AppleAuthError: LocalizedError {
             return "Device UDID unavailable. Import your .mobiledevicepairing file and turn on StosVPN first."
         case .signingFailed(let msg):
             return msg
+        case .requestFailed(let stage, let reason):
+            return "Apple ID sign-in failed during \(stage): \(reason)"
         }
     }
 }
@@ -61,6 +64,7 @@ final class AppleIDAuthService: ObservableObject {
 
     private let accountKey = "apple_id_password"
     private let certPasswordKey = "apple_dev_p12_password"
+    private let appleAPIXcodeVersion = "26.0"
 
     private var anisetteUserURL: URL {
         StorageManager.shared.metadataDirectory.appendingPathComponent("anisette_user.json")
@@ -151,16 +155,32 @@ final class AppleIDAuthService: ObservableObject {
         twoFactorHandler: @escaping () async -> String?
     ) async throws -> StoredAppleAccount {
         let email = appleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let anisette = try await fetchALTAnisetteData()
+        let anisette: ALTAnisetteData
+        do {
+            anisette = try await fetchALTAnisetteData()
+        } catch {
+            throw AppleAuthError.requestFailed(stage: "Anisette server", reason: error.localizedDescription)
+        }
 
-        let (account, session) = try await authenticateAsync(
-            appleID: email,
-            password: password,
-            anisetteData: anisette,
-            twoFactorHandler: twoFactorHandler
-        )
+        let authentication: (ALTAccount, ALTAppleAPISession)
+        do {
+            authentication = try await authenticateAsync(
+                appleID: email,
+                password: password,
+                anisetteData: anisette,
+                twoFactorHandler: twoFactorHandler
+            )
+        } catch {
+            throw AppleAuthError.requestFailed(stage: "Apple authentication", reason: error.localizedDescription)
+        }
 
-        let teams = try await fetchTeamsAsync(for: account, session: session)
+        let (account, session) = authentication
+        let teams: [ALTTeam]
+        do {
+            teams = try await fetchTeamsAsync(for: account, session: session)
+        } catch {
+            throw AppleAuthError.requestFailed(stage: "Developer team lookup", reason: error.localizedDescription)
+        }
         guard let team = teams.first else {
             throw AppleAuthError.missingTeam
         }
@@ -353,7 +373,7 @@ final class AppleIDAuthService: ObservableObject {
                 appleID: appleID,
                 password: password,
                 anisetteData: anisetteData,
-                xcodeVersion: "15.4",
+                xcodeVersion: appleAPIXcodeVersion,
                 verificationHandler: { codeCallback in
                     Task {
                         let code = await twoFactorHandler?()

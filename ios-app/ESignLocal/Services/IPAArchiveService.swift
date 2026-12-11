@@ -211,7 +211,8 @@ final class IPAArchiveService {
             expiresAt: computedExpiry,
             lastRefreshedAt: now,
             autoRefreshEnabled: options.autoRefreshEnabled,
-            lastRefreshStatus: "Signed & Ready"
+            lastRefreshStatus: "Signed & Ready",
+            signingOptions: options
         )
     }
 
