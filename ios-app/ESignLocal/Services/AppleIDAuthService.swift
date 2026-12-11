@@ -133,6 +133,12 @@ final class AppleIDAuthService: ObservableObject {
         }
 
         let routingStr = headers["X-Apple-I-MD-RINFO"] ?? "17106176"
+        let clientInfo = headers["X-MMe-Client-Info"] ?? activeUser.client_info
+        let compatibleClientInfo = clientInfo.replacingOccurrences(
+            of: "<macOS;",
+            with: "<Mac OS X;",
+            options: .caseInsensitive
+        )
         return ALTAnisetteData(
             machineID: headers["X-Apple-I-MD-M"] ?? "",
             oneTimePassword: headers["X-Apple-I-MD"] ?? "",
@@ -140,7 +146,7 @@ final class AppleIDAuthService: ObservableObject {
             routingInfo: UInt64(routingStr) ?? 17106176,
             deviceUniqueIdentifier: headers["X-Mme-Device-Id"] ?? activeUser.deviceID,
             deviceSerialNumber: headers["X-Apple-I-SRL-NO"] ?? activeUser.serial,
-            deviceDescription: headers["X-MMe-Client-Info"] ?? activeUser.client_info,
+            deviceDescription: compatibleClientInfo,
             date: Date(),
             locale: Locale.current,
             timeZone: TimeZone.current
