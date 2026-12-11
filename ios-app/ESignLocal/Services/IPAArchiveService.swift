@@ -158,6 +158,7 @@ final class IPAArchiveService {
 
         // Sign bundle
         var computedExpiry = Date().addingTimeInterval(7 * 86400)
+        let signingTeamID: String?
         switch signingMethod {
         case .freeAppleID:
             let udid: String
@@ -173,6 +174,7 @@ final class IPAArchiveService {
                 udid: udid,
                 logger: logger
             )
+            signingTeamID = await AppleIDAuthService.shared.storedAccount?.teamID
         case .certificate:
             guard let certificate else {
                 throw NSError(domain: "ESignLocal", code: 400, userInfo: [NSLocalizedDescriptionKey: "Please select a .p12 certificate."])
@@ -184,6 +186,7 @@ final class IPAArchiveService {
                 logger: logger
             )
             computedExpiry = certificate.expiresAt
+            signingTeamID = certificate.teamID
         }
 
         // Repackage IPA
@@ -207,6 +210,7 @@ final class IPAArchiveService {
             sourceIPAName: item.fileName,
             signingMethod: signingMethod,
             certificateID: certificate?.id,
+            signingTeamID: signingTeamID,
             signedAt: now,
             expiresAt: computedExpiry,
             lastRefreshedAt: now,

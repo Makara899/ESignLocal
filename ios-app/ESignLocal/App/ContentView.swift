@@ -27,6 +27,11 @@ struct ContentView: View {
                     Label("Sources", systemImage: "globe")
                 }
 
+            UpdatesView()
+                .tabItem {
+                    Label("Updates", systemImage: "arrow.down.circle.fill")
+                }
+
             SettingsView()
                 .tabItem {
                     Label("Settings", systemImage: "gearshape.fill")

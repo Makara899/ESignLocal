@@ -53,3 +53,8 @@
 1. Copy `device.mobiledevicepairing` (created by `python companion.py pair`) to your iPhone Files app.
 2. Import it in **ESignLocal → Refresh & Auto → Import .mobiledevicepairing**.
 3. Turn on your loopback VPN app (e.g., StosVPN) when the 48h/24h/6h reminder notification arrives and tap **Refresh All Now**.
+
+## Manual Updates
+- Open **Updates → Check for Updates** to compare installed apps with the configured app sources. Choose **Download, Sign & Install** to update a matching app using its saved signing method.
+- ESignLocal checks the latest published GitHub Release. To publish an update, create a GitHub Release with a version tag such as `v1.0.1`; the workflow builds an unsigned IPA, sets its version from the tag, and attaches it to the release.
+- Installing ESignLocal in place requires signing with the same Apple Developer team as the installed copy. Sign-in, pairing, and an available certificate may be required. iOS does not permit silent background self-installation.

@@ -68,7 +68,7 @@ struct SigningOptions: Codable, Hashable {
 }
 
 struct SignedAppRecord: Identifiable, Codable, Hashable {
-    let id: UUID
+    var id: UUID
     var appName: String
     var bundleID: String
     var version: String
@@ -77,6 +77,7 @@ struct SignedAppRecord: Identifiable, Codable, Hashable {
     var sourceIPAName: String
     var signingMethod: SigningMethod
     var certificateID: UUID?
+    var signingTeamID: String?
     var signedAt: Date
     var expiresAt: Date
     var lastRefreshedAt: Date?

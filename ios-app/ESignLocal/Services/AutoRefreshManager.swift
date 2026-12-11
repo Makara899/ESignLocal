@@ -121,14 +121,38 @@ final class AutoRefreshManager: ObservableObject {
         let certificate: SigningCertificate?
         switch record.signingMethod {
         case .freeAppleID:
-            certificate = nil
-        case .certificate:
-            guard let availableCertificate = appState.certificates.first(where: {
-                $0.id == record.certificateID && !$0.isExpired
-            }) ?? appState.certificates.first(where: { !$0.isExpired }) else {
+            guard let account = AppleIDAuthService.shared.storedAccount else {
                 return failRefresh(
                     updatedRecord,
-                    reason: "No unexpired signing certificate is available.",
+                    reason: "Sign in with the Apple ID previously used to sign this app.",
+                    appState: appState
+                )
+            }
+            if let signingTeamID = record.signingTeamID, signingTeamID != account.teamID {
+                return failRefresh(
+                    updatedRecord,
+                    reason: "The signed-in Apple ID belongs to a different Developer team than this app.",
+                    appState: appState
+                )
+            }
+            certificate = nil
+        case .certificate:
+            let availableCertificate = appState.certificates.first(where: {
+                $0.id == record.certificateID && !$0.isExpired
+            }) ?? record.signingTeamID.flatMap { teamID in
+                appState.certificates.first(where: { $0.teamID == teamID && !$0.isExpired })
+            }
+            guard let availableCertificate else {
+                return failRefresh(
+                    updatedRecord,
+                    reason: "No unexpired signing certificate from the original Developer team is available.",
+                    appState: appState
+                )
+            }
+            if let signingTeamID = record.signingTeamID, signingTeamID != availableCertificate.teamID {
+                return failRefresh(
+                    updatedRecord,
+                    reason: "The signing certificate belongs to a different Developer team than this app.",
                     appState: appState
                 )
             }
@@ -156,6 +180,7 @@ final class AutoRefreshManager: ObservableObject {
             updatedRecord.signedAt = Date()
             updatedRecord.expiresAt = resigned.expiresAt
             updatedRecord.certificateID = resigned.certificateID
+            updatedRecord.signingTeamID = resigned.signingTeamID
             updatedRecord.signingOptions = options
         } catch {
             return failRefresh(updatedRecord, reason: error.localizedDescription, appState: appState)
