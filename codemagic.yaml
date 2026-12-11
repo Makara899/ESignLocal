@@ -14,6 +14,7 @@ workflows:
           brew install xcodegen
           git submodule update --init --recursive
           cd ios-app
+          python3 scripts/prepare_minimuxer_package.py
           xcodegen generate
       - name: Resolve Swift package dependencies
         script: |

@@ -28,7 +28,9 @@ jobs:
 
       - name: Generate Xcode project
         working-directory: ios-app
-        run: xcodegen generate
+        run: |
+          python3 scripts/prepare_minimuxer_package.py
+          xcodegen generate
 
       - name: Resolve Swift package dependencies
         working-directory: ios-app
