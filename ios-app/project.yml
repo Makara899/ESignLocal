@@ -8,9 +8,9 @@ packages:
   AltSign:
     url: https://github.com/SideStore/AltSign.git
     branch: develop
-  MinimuxerPackage:
-    url: https://github.com/SideStore/MinimuxerPackage.git
-    branch: main
+  Minimuxer:
+    url: https://github.com/SideStore/minimuxer.git
+    revision: f7799c48a95a09ec4c94a8df58b0a55e0d8bb2bb
   RemoteAnisette:
     url: https://github.com/SideStore/RemoteAnisette.git
     branch: main
@@ -43,7 +43,7 @@ targets:
     dependencies:
       - package: AltSign
         product: AltSign-Static
-      - package: MinimuxerPackage
+      - package: Minimuxer
         product: Minimuxer
       - package: RemoteAnisette
         product: RemoteAnisette

@@ -32,10 +32,6 @@ final class DevicePairingInstaller {
         StorageManager.shared.pairingDirectory.appendingPathComponent("device.mobiledevicepairing")
     }
 
-    private var minimuxerLogPath: String {
-        StorageManager.shared.metadataDirectory.appendingPathComponent("minimuxer.log").path
-    }
-
     func checkLoopbackLockdowndAvailable() async -> Bool {
         await withCheckedContinuation { continuation in
             let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 62078)
@@ -77,42 +73,65 @@ final class DevicePairingInstaller {
             throw InstallTransportError.loopbackVPNInactive
         }
 
+        let minimuxer = Minimuxer.shared
+        await minimuxer.core.bindConnectionConfig(
+            ConnectionConfigBinding(
+                setTunnelIfaceIp: { _ in },
+                setTunnelPeerIp: { _ in },
+                setTunnelPeerSubnetMask: { _ in },
+                setTunnelPeerReachable: { _ in },
+                setTunnelIfaceSubnetMask: { _ in },
+                getRemoteServerIp: { "" },
+                setRemoteReachable: { _ in },
+                getOverrideTunnelPeerIp: { "" },
+                setOverrideTunnelPeerReachable: { _ in },
+                getConnectionMode: { .localVPN }
+            )
+        )
+
+        await minimuxer.network.start()
+
+        if case .success(true) = await minimuxer.core.isReady(
+            withNetworkCheck: true,
+            withDDIMountCheck: false
+        ) {
+            return
+        }
+
         let pairingContent = try String(contentsOf: pairingFileURL, encoding: .utf8)
-        if !Minimuxer.ready() {
-            do {
-                try Minimuxer.start(pairingContent, minimuxerLogPath)
-            } catch let mmErr as MinimuxerError {
-                throw InstallTransportError.minimuxerError(Minimuxer.describe_error(mmErr).toString())
-            }
+        do {
+            try await minimuxer.core.start(
+                pairingFile: pairingContent,
+                mountPath: StorageManager.shared.metadataDirectory.path,
+                preferred: nil
+            )
+        } catch let mmErr as MinimuxerError {
+            throw InstallTransportError.minimuxerError(minimuxer.core.describeError(mmErr))
         }
     }
 
     func fetchDeviceUDID(pairingStatus: PairingStatus) async throws -> String {
         try await ensureMinimuxerStarted(pairingStatus: pairingStatus)
-        if let udid = Minimuxer.fetch_udid()?.toString(), !udid.isEmpty {
-            return udid
+        do {
+            return try await Minimuxer.shared.core.fetchUDID()
+        } catch {
+            if let saved = pairingStatus.deviceUDID, !saved.isEmpty {
+                return saved
+            }
+            throw error
         }
-        if let saved = pairingStatus.deviceUDID, !saved.isEmpty {
-            return saved
-        }
-        throw InstallTransportError.minimuxerError("Could not fetch device UDID from lockdownd. Verify StosVPN is ON.")
     }
 
     func installViaMinimuxer(ipaURL: URL, bundleID: String, pairingStatus: PairingStatus) async throws {
         try await ensureMinimuxerStarted(pairingStatus: pairingStatus)
         let ipaData = try Data(contentsOf: ipaURL)
-
-        try await Task.detached(priority: .userInitiated) {
-            do {
-                try ipaData.withUnsafeBytes { rawPtr in
-                    let buffer = rawPtr.bindMemory(to: UInt8.self)
-                    try Minimuxer.yeet_app_afc(bundleID, buffer)
-                }
-                try Minimuxer.install_ipa(bundleID)
-            } catch let mmErr as MinimuxerError {
-                throw InstallTransportError.minimuxerError(Minimuxer.describe_error(mmErr).toString())
-            }
-        }.value
+        let minimuxer = Minimuxer.shared
+        do {
+            try await minimuxer.core.sendIpaAfc(bundleId: bundleID, ipaBytes: ipaData)
+            try await minimuxer.core.installIpa(bundleId: bundleID)
+        } catch let mmErr as MinimuxerError {
+            throw InstallTransportError.minimuxerError(minimuxer.core.describeError(mmErr))
+        }
     }
 
     func verifyLoopbackReady(pairingStatus: PairingStatus) async throws {

@@ -22,10 +22,6 @@ workflows:
             -project ESignLocal.xcodeproj \
             -scheme ESignLocal \
             -derivedDataPath build
-      - name: Remove duplicate Minimuxer bridge declarations
-        script: |
-          cd ios-app
-          python3 scripts/dedupe_minimuxer_header.py build/SourcePackages/checkouts/MinimuxerPackage
       - name: Build ESignLocal.app (iOS arm64)
         script: |
           cd ios-app
