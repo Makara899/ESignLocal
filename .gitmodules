@@ -1,0 +1,4 @@
+[submodule "ios-app/Dependencies/minimuxer"]
+	path = ios-app/Dependencies/minimuxer
+	url = https://github.com/SideStore/minimuxer.git
+	branch = develop

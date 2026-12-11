@@ -12,6 +12,7 @@ workflows:
       - name: Install XcodeGen and generate Xcode project
         script: |
           brew install xcodegen
+          git submodule update --init --recursive
           cd ios-app
           xcodegen generate
       - name: Resolve Swift package dependencies

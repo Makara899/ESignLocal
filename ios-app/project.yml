@@ -9,8 +9,7 @@ packages:
     url: https://github.com/SideStore/AltSign.git
     branch: develop
   Minimuxer:
-    url: https://github.com/SideStore/minimuxer.git
-    revision: f7799c48a95a09ec4c94a8df58b0a55e0d8bb2bb
+    path: Dependencies/minimuxer
   RemoteAnisette:
     url: https://github.com/SideStore/RemoteAnisette.git
     branch: main
